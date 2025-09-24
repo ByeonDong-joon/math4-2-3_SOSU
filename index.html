@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>미로 속 수학 퀘스트 (HTML)</title>
+  <style>
+    :root{--tile:24px;--wall:#0ea5e9;--path:#f1f5f9;--exit:#22c55e;--player:#111827;--obstacle:#f59e0b}
+    *{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,"Apple SD Gothic Neo","Nanum Gothic",sans-serif;background:linear-gradient(#f0f9ff,#eef2f7);color:#0f172a}
+    .wrap{max-width:1200px;margin:24px auto;padding:0 16px}
+    h1{font-size:24px;margin:0 0 12px 0}
+    .row{display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:start}
+    .panel{background:#fff;border:1px solid #e5e7eb;border-radius:16px;box-shadow:0 6px 18px rgba(0,0,0,.05)}
+    .pad{padding:12px}
+    canvas{border-radius:12px;display:block}
+    .help ul{margin:8px 0 0 0;padding-left:18px}
+    .tag{display:inline-block;padding:2px 8px;border:1px solid #cbd5e1;border-radius:999px;background:#f8fafc;margin-left:6px;font-size:12px}
+    /* Modal */
+    .modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px}
+    .card{background:#fff;border-radius:14px;border:1px solid #e5e7eb;box-shadow:0 10px 26px rgba(0,0,0,.12);width:min(560px,92vw)}
+    .card .pad{padding:16px}
+    .actions{display:flex;gap:8px;justify-content:flex-end;margin-top:12px}
+    button{border:1px solid #cbd5e1;background:#ffffffbd;padding:8px 12px;border-radius:12px;box-shadow:0 2px 8px rgba(0,0,0,.05);cursor:pointer}
+    button:hover{box-shadow:0 4px 12px rgba(0,0,0,.08)}
+    input[type="text"], .frac input{border:1px solid #cbd5e1;border-radius:10px;padding:8px 10px;font-size:16px}
+    .choice{display:flex;gap:8px;flex-wrap:wrap}
+    .choice button.sel{outline:3px solid #38bdf8}
+    .frac{display:flex;align-items:end;gap:8px}
+    .frac .stack{display:flex;flex-direction:column;align-items:center}
+    .frac .bar{height:2px;width:96px;background:#94a3b8;margin:4px 0}
+    .notice{padding:10px;border:1px solid #fde68a;background:#fffbeb;border-radius:10px;font-size:14px}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+      <h1>🧭 미로 속 수학 퀘스트 (HTML)</h1>
+      <div style="font-size:14px;color:#475569">이동: 화살표/WASD · 장애물 옆에서 <b>Space</b> 누르면 문제</div>
+    </header>
+
+    <div class="row">
+      <div class="panel pad">
+        <canvas id="view" width="936" height="696"></canvas>
+        <div style="display:flex;justify-content:space-between;margin-top:8px;font-size:14px;color:#334155">
+          <div>클리어한 장애물: <span id="cleared">0</span> / <span id="total">0</span></div>
+          <div id="status">시작지점 (1,1)</div>
+        </div>
+      </div>
+
+      <div class="panel pad help">
+        <div style="font-weight:600">규칙</div>
+        <ul>
+          <li>장애물은 <b>뚫고 지나갈 수 없습니다</b>. 바로 옆에 있을 때만 스페이스로 문제 풀기.</li>
+          <li>모든 장애물을 풀어야 <b>출구</b>로 나갈 수 있습니다.</li>
+          <li>오답이면 시작점으로 돌아가지만, 이미 제거한 장애물은 유지됩니다.</li>
+          <li>소수는 <b>둘째·셋째 자리</b>만 사용, 자연수 부분은 10 이하여야 합니다.</li>
+          <li>분수 입력은 <span class="tag">분자</span>와 <span class="tag">분모</span> 칸에 정확히 입력하세요.</li>
+        </ul>
+        <div class="notice" style="margin-top:10px">팁: 0.01 = 1/100, 0.001 = 1/1000. 자릿값: 1(일) · 0.1(소수1) · 0.01(소수2) · 0.001(소수3)</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal root -->
+  <div id="modalRoot" style="display:none"></div>
+
+<script>
+// ===== Utils =====
+const rand = (a,b)=>Math.floor(Math.random()*(b-a+1))+a;
+const pick = arr => arr[Math.floor(Math.random()*arr.length)];
+function gcd(a,b){while(b){[a,b]=[b,a%b]}return Math.abs(a)}
+
+// ===== Problem Generator =====
+function toImproperFraction(value){
+  const s=String(value);const [i,f=""]=s.split(".");
+  const denom=10**f.length;const numer=parseInt(i)*denom+(f?parseInt(f):0);
+  const g=gcd(numer,denom);return {n:numer/g,d:denom/g};
+}
+function makeDecimalWith2or3(maxInt=10){
+  const places=pick([2,3]);const intPart=rand(0,maxInt);
+  const frac=places===2?rand(0,99):rand(0,999);
+  const value=Number(`${intPart}.${String(frac).padStart(places,'0')}`);
+  if(value>maxInt) return makeDecimalWith2or3(maxInt);return {value,places};
+}
+function makeFractionDenom(den){
+  const whole=rand(0,9), numer=rand(1,den-1);const dec=whole+numer/den; if(dec>10) return makeFractionDenom(den);
+  return {whole,numer,den};
+}
+function generateProblem(){
+  const type = pick(["A","B","C","D","E","F"]);
+  switch(type){
+    case "A":{ // fraction -> decimal (denominator only 10/100/1000)
+      const d=pick([10,100,1000]);const {whole,numer,den}=makeFractionDenom(d);
+      const decimal=whole+numer/den;const ans=decimal.toFixed(den===1000?3:2);
+      return {kind:"input-decimal", prompt:`분수를 소수로 나타내세요: ${whole?whole+" ":""}${numer}/${den}`, answer:ans};
+    }
+    case "B":{ // compare decimals
+      const {value:a}=makeDecimalWith2or3();
+      let b=+(a+([-1,1][rand(0,1)]*[1,2,3,4,5][rand(0,4)]/1000)).toFixed(pick([2,3]));
+      if(b<0||b>10) b=Math.abs(a-0.002);
+      const correct=a>b?">":a<b?"<":"=";
+      return {kind:"choice-symbol", prompt:`두 소수의 크기를 비교하세요: ${a}  □  ${b}`, choices:[">","=","<"], answer:correct};
+    }
+    case "C":{ // 0.01 개수 & bigger
+      const A=makeDecimalWith2or3(), B=makeDecimalWith2or3();
+      const a=+A.value.toFixed(2), b=+B.value.toFixed(2);
+      const c1=String(Math.round(a*100)), c2=String(Math.round(b*100));
+      const bigger=a>b?a.toFixed(2):b.toFixed(2);
+      return {kind:"two-inputs-and-choice", prompt:`빈칸에 알맞은 수를 쓰고 더 큰 수를 고르세요. ${a.toFixed(2)}는 0.01이 □개, ${b.toFixed(2)}는 0.01이 □개. 더 큰 수는?`, answerPair:[c1,c2], choiceOptions:[a.toFixed(2),b.toFixed(2)], answerChoice:bigger};
+    }
+    case "D":{ // value of digit 7
+      const place=pick(["ones","tenths","hundredths"]); let n, value;
+      if(place==="ones"){ n=parseFloat(`7.${String(rand(0,99)).padStart(2,'0')}`); value=7 }
+      else if(place==="tenths"){ n=parseFloat(`0.7${rand(0,9)}`); value=0.7 }
+      else { n=parseFloat(`0.${rand(0,9)}7`); value=0.07 }
+      return {kind:"input-decimal", prompt:`다음 수에서 숫자 7이 나타내는 값을 쓰세요: ${n}`, answer:String(value)};
+    }
+    case "E":{ // odd-one-out
+      const base=makeDecimalWith2or3().value; const th=Math.round(base*1000);
+      const composition=()=>{const ones=Math.floor(base);const tenths=Math.floor((base-ones)*10);const hundredths=Math.floor((base*100)%10);const thousandths=Math.floor((base*1000)%10);return `${ones}이 ${ones}개, 0.1이 ${tenths}개, 0.01이 ${hundredths}개, 0.001이 ${thousandths}개인 수`};
+      const idx=rand(0,2); const opts=[base.toFixed(3), `0.001이 ${th}개인 수`, composition()]; opts[idx]=(base+0.001).toFixed(3);
+      return {kind:"mcq", prompt:"나타내는 수가 다른 하나를 고르세요.", choices:opts, answerIndex:idx};
+    }
+    case "F":{ // decimal -> fraction, denominator must be 10/100/1000 after reduction
+      const base=pick([100,1000]);
+      let whole=rand(0,9), numer=rand(1,base-1);
+      const allowed=new Set([10,100,1000]);
+      let denomReduced; let tries=0;
+      while(tries++<500){
+        const g=gcd(numer,base); denomReduced=base/g;
+        if(allowed.has(denomReduced)) break;
+        numer=rand(1,base-1);
+      }
+      let value=whole + numer/base;
+      if(value>10){ whole=0; value=numer/base; }
+      const {n,d}=toImproperFraction(value);
+      const places = base===100?2:3;
+      return {kind:"input-fraction", prompt:`다음을 분수(기약)로 나타내세요: ${value.toFixed(places)}`, answer:{n,d}};
+    }
+  }
+}
+
+// ===== Modal rendering =====
+const modalRoot=document.getElementById('modalRoot');
+let modalOpen=false;
+function showProblem(onResult){
+  modalOpen=true;
+  const p=generateProblem();
+  modalRoot.style.display='block';
+  modalRoot.innerHTML=`<div class="modal"><div class="card"><div class="pad">
+    <div style="font-weight:600;margin-bottom:8px">수학 퀘스트</div>
+    <div style="margin-bottom:12px;line-height:1.6">${p.prompt}</div>
+    <div id="area"></div>
+    <div class="actions">
+      <button id="cancel">닫기</button>
+      <button id="submit">정답 제출</button>
+    </div>
+  </div></div></div>`;
+  const area=modalRoot.querySelector('#area');
+  const finalize=(res)=>{ modalOpen=false; modalRoot.style.display='none'; modalRoot.innerHTML=''; onResult(res); };
+  modalRoot.querySelector('#cancel').onclick=()=>finalize(null);
+
+  if(p.kind==='input-decimal'){
+    area.innerHTML=`<input type="text" id="in" placeholder="정확한 소수" style="width:100%"/>`;
+    const input=area.querySelector('#in'); input.focus();
+    modalRoot.querySelector('#submit').onclick=()=>{ String(input.value).trim()===String(p.answer)?finalize(true):finalize(false); };
+  } else if(p.kind==='choice-symbol'){
+    area.innerHTML=`<div class="choice">${p.choices.map(s=>`<button data-v="${s}">${s}</button>`).join('')}</div>`;
+    let chosen=null; area.querySelectorAll('button').forEach(b=>b.onclick=()=>{area.querySelectorAll('button').forEach(x=>x.classList.remove('sel'));b.classList.add('sel');chosen=b.dataset.v});
+    modalRoot.querySelector('#submit').onclick=()=>{ chosen===p.answer?finalize(true):finalize(false); };
+  } else if(p.kind==='two-inputs-and-choice'){
+    area.innerHTML=`<div style="display:grid;gap:10px">
+      <div>앞의 수의 0.01 개수 <input type="text" id="a" style="width:120px"></div>
+      <div>뒤의 수의 0.01 개수 <input type="text" id="b" style="width:120px"></div>
+      <div class="choice">${p.choiceOptions.map(t=>`<button data-v="${t}">${t}</button>`).join('')}</div>
+    </div>`;
+    let chosen=null; area.querySelectorAll('.choice button').forEach(btn=>btn.onclick=()=>{area.querySelectorAll('.choice button').forEach(x=>x.classList.remove('sel'));btn.classList.add('sel');chosen=btn.dataset.v});
+    area.querySelector('#a').focus();
+    modalRoot.querySelector('#submit').onclick=()=>{
+      const a=area.querySelector('#a').value.trim(); const b=area.querySelector('#b').value.trim();
+      (a===p.answerPair[0] && b===p.answerPair[1] && chosen===p.answerChoice) ? finalize(true) : finalize(false);
+    };
+  } else if(p.kind==='mcq'){
+    area.innerHTML=p.choices.map((c,i)=>`<label style="display:flex;gap:8px;align-items:center;border:1px solid #e5e7eb;border-radius:10px;padding:8px;margin-bottom:6px"><input name="mcq" type="radio" value="${i}"><span>${c}</span></label>`).join('');
+    modalRoot.querySelector('#submit').onclick=()=>{
+      const sel=area.querySelector('input[name="mcq"]:checked'); sel && Number(sel.value)===p.answerIndex ? finalize(true) : finalize(false);
+    };
+  } else if(p.kind==='input-fraction'){
+    area.innerHTML=`<div class="frac"><div class="stack"><input type="text" id="n" style="width:96px;height:40px;text-align:center"><div class="bar"></div><input type="text" id="d" style="width:96px;height:40px;text-align:center"></div><div style="padding-bottom:2px;font-size:14px;color:#64748b">(분자/분모, 탭 가능)</div></div>`;
+    area.querySelector('#n').focus();
+    modalRoot.querySelector('#submit').onclick=()=>{
+      const n=parseInt(area.querySelector('#n').value,10); const d=parseInt(area.querySelector('#d').value,10);
+      (n===p.answer.n && d===p.answer.d) ? finalize(true) : finalize(false);
+    };
+  }
+}
+
+// ===== Maze Generation (DFS) =====
+const TILE = 24; // px
+const ROWS = 29; // odd numbers for maze grid (roughly 2x complexity of earlier)
+const COLS = 39;
+const WALL=1, PATH=0, EXIT=2;
+let MAZE=[];
+function genMaze(){
+  // Initialize all walls
+  MAZE = Array.from({length:ROWS},()=>Array(COLS).fill(WALL));
+  const inBounds=(r,c)=>r>0 && r<ROWS-1 && c>0 && c<COLS-1;
+  // carve using DFS on odd cells
+  const stack=[]; let r=1,c=1; MAZE[r][c]=PATH; stack.push([r,c]);
+  const dirs=[[2,0],[0,2],[-2,0],[0,-2]];
+  while(stack.length){
+    const [cr,cc]=stack[stack.length-1];
+    const cand=dirs
+      .map(([dr,dc])=>[cr+dr,cc+dc,dr,dc])
+      .filter(([nr,nc])=>inBounds(nr,nc) && MAZE[nr][nc]===WALL);
+    if(!cand.length){stack.pop();continue}
+    const [nr,nc,dr,dc]=pick(cand);
+    MAZE[cr+dr/2][cc+dc/2]=PATH; MAZE[nr][nc]=PATH; stack.push([nr,nc]);
+  }
+  // mark exit
+  MAZE[ROWS-2][COLS-2]=EXIT;
+}
+
+// ===== Game State =====
+const canvas=document.getElementById('view');
+const ctx=canvas.getContext('2d');
+let player={x:TILE*1.5,y:TILE*1.5}; // center of cell (1,1)
+const start={r:1,c:1};
+let keys={};
+let cleared=new Set();
+let obstacles=[]; // array of {r,c}
+const TARGET_OBS=10;
+
+function placeObstacles(){
+  obstacles=[];
+  // find all path cells
+  const cells=[];
+  for(let r=1;r<ROWS-1;r++) for(let c=1;c<COLS-1;c++) if(MAZE[r][c]===PATH) cells.push([r,c]);
+  // ensure start & exit excluded
+  const startKey=`${start.r},${start.c}`;
+  const exitKey=`${ROWS-2},${COLS-2}`;
+  // choose random distinct cells
+  while(obstacles.length<TARGET_OBS && cells.length){
+    const [r,c]=cells.splice(rand(0,cells.length-1),1)[0];
+    const key=`${r},${c}`; if(key===startKey || key===exitKey) continue;
+    obstacles.push({r,c});
+  }
+  document.getElementById('total').textContent=obstacles.length;
+}
+
+// ===== Input =====
+window.addEventListener('keydown',e=>{keys[e.key]=true; if(e.key===' '){e.preventDefault();tryInteract();}});
+window.addEventListener('keyup',e=>{keys[e.key]=false});
+
+function cellAt(x,y){return [Math.floor(y/TILE),Math.floor(x/TILE)]}
+function isBlockedCell(r,c){return MAZE[r][c]===WALL || (!isCleared(r,c) && isObstacleAt(r,c));}
+function isObstacleAt(r,c){return obstacles.some(o=>o.r===r && o.c===c)}
+function isCleared(r,c){return cleared.has(`${r},${c}`)}
+
+function tryInteract(){
+  if(modalOpen) return;
+  const [r,c]=cellAt(player.x,player.y);
+  const adj=[[r+1,c],[r-1,c],[r,c+1],[r,c-1]];
+  for(const [ar,ac] of adj){
+    if(isObstacleAt(ar,ac) && !isCleared(ar,ac)){
+      showProblem((ok)=>{
+        if(ok){
+          cleared.add(`${ar},${ac}`);
+        } else {
+          // wrong -> hard reset to start, stop any movement and clear keys
+          moving=false; target={r:start.r,c:start.c}; keys={};
+          const cen=centerOf(start.r,start.c); player.x=cen.x; player.y=cen.y;
+        }
+        document.getElementById('cleared').textContent=cleared.size;
+      });
+      return;
+    }
+  }
+}
+
+// ===== Movement (centerline-following & slower) =====
+// Grid-locked smooth movement: the player moves from cell-center to cell-center.
+// This keeps the avatar aligned to the middle of corridors and makes collision strict.
+let moving=false;
+let target={r:start.r, c:start.c};
+const SPEED = TILE * 0.15; // ~30% of earlier speed
+
+function currentCell(){
+  return [Math.floor(player.y / TILE), Math.floor(player.x / TILE)];
+}
+function centerOf(r,c){ return { x: c*TILE + TILE/2, y: r*TILE + TILE/2 }; }
+function isBlockedTile(r,c){
+  return MAZE[r][c]===WALL || (!isCleared(r,c) && isObstacleAt(r,c));
+}
+function open(r,c){ return r>=0 && c>=0 && r<ROWS && c<COLS && !isBlockedTile(r,c); }
+
+function setTargetIfOpen(dr,dc){
+  const [r,c]=currentCell();
+  const nr=r+dr, nc=c+dc;
+  if(open(nr,nc)){ target={r:nr,c:nc}; moving=true; }
+}
+
+function step(){
+  // choose target only when snapped to a center (idle)
+  if(!moving){
+    const pressed=[["ArrowUp","w",-1,0],["ArrowDown","s",1,0],["ArrowLeft","a",0,-1],["ArrowRight","d",0,1]];
+    for(const [k1,k2,dr,dc] of pressed){
+      if(keys[k1]||keys[k2]){ setTargetIfOpen(dr,dc); if(moving) break; }
+    }
+  }
+
+  // move toward target center smoothly
+  const dest = centerOf(target.r, target.c);
+  const dx = dest.x - player.x;
+  const dy = dest.y - player.y;
+  const dist = Math.hypot(dx,dy);
+  if(dist > 0.5){
+    const stepLen = Math.min(SPEED, dist);
+    player.x += (dx/dist)*stepLen;
+    player.y += (dy/dist)*stepLen;
+  } else {
+    // snap to center
+    player.x = dest.x; player.y = dest.y; moving=false;
+    // optional queued turn: if a direction is held, immediately continue if open
+    const turn=[["ArrowUp","w",-1,0],["ArrowDown","s",1,0],["ArrowLeft","a",0,-1],["ArrowRight","d",0,1]];
+    for(const [k1,k2,dr,dc] of turn){
+      if(keys[k1]||keys[k2]){ setTargetIfOpen(dr,dc); if(moving) break; }
+    }
+  }
+
+  // Exit check & status
+  const [r,c]=currentCell();
+  if(MAZE[r][c]===EXIT){
+    if(cleared.size===obstacles.length){
+      document.getElementById('status').textContent='🎉 모든 문제 해결! 출구 통과!';
+    }else{
+      document.getElementById('status').textContent=`출구는 아직 열리지 않았습니다. 남은 문제 ${obstacles.length-cleared.size}개를 모두 풀고 다시 오세요.`;
+    }
+  } else {
+    document.getElementById('status').textContent=`위치: (${r},${c})`;
+  }
+}
+
+// ===== Draw =====
+function draw(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++){
+    const x=c*TILE,y=r*TILE; const v=MAZE[r][c];
+    ctx.fillStyle = v===WALL?getComputedStyle(document.documentElement).getPropertyValue('--wall'):
+      v===EXIT?getComputedStyle(document.documentElement).getPropertyValue('--exit'):
+      getComputedStyle(document.documentElement).getPropertyValue('--path');
+    ctx.fillRect(x,y,TILE,TILE);
+  }
+  // obstacles (uncleared only)
+  ctx.fillStyle=getComputedStyle(document.documentElement).getPropertyValue('--obstacle');
+  obstacles.forEach(({r,c})=>{ if(!isCleared(r,c)){
+    ctx.beginPath(); ctx.arc(c*TILE+TILE/2,r*TILE+TILE/2,TILE/3,0,Math.PI*2); ctx.fill();
+  }});
+  // player
+  ctx.fillStyle=getComputedStyle(document.documentElement).getPropertyValue('--player');
+  ctx.beginPath(); ctx.arc(player.x,player.y,TILE/3,0,Math.PI*2); ctx.fill();
+}
+
+function loop(){ step(); draw(); requestAnimationFrame(loop); }
+
+// ===== Init =====
+function init(){ genMaze(); placeObstacles(); cleared=new Set();
+  player.x=TILE*(start.c+0.5); player.y=TILE*(start.r+0.5);
+  document.getElementById('total').textContent=obstacles.length; document.getElementById('cleared').textContent=0;
+}
+
+// ===== Simple Self-Tests =====
+(function runSelfTests(){
+  // Generate many problems and assert constraints without stopping the app
+  const allowedD=new Set([10,100,1000]);
+  let decimalsOK=true, denomOK=true;
+  for(let i=0;i<200;i++){
+    const p=generateProblem();
+    if(p.kind==='input-decimal'){
+      // when from fraction->decimal or value-of-7, ensure <=10 and 2 or 3 decimals when a decimal string
+      const n=parseFloat(p.answer);
+      const places=(p.answer.includes('.')?p.answer.split('.')[1].length:0);
+      if(!(n<=10 && (places===2 || places===3))) decimalsOK=false;
+      const m=p.prompt.match(/\/(\d+)/); if(m){ if(!allowedD.has(parseInt(m[1],10))) denomOK=false; }
+    } else if(p.kind==='input-fraction'){
+      if(!allowedD.has(p.answer.d)) denomOK=false;
+    }
+  }
+  console.assert(decimalsOK,'Decimal formatting test failed');
+  console.assert(denomOK,'Denominator must be 10/100/1000');
+})();
+
+init(); loop();
+</script>
+</body>
+</html>
